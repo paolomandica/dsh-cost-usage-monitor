@@ -116,6 +116,41 @@ result = await call(route.handler)
 assert.equal(result.status, 502)
 assert.equal(result.body.error.code, 'malformed')
 
+// --- valid JSON must also match the required provider schema -----------------
+const validWallet = { currency: 'USD', total_balance: '-1.25', granted_balance: '0', topped_up_balance: '2.50' }
+const validPayload = { is_available: false, balance_infos: [validWallet] }
+const malformedPayloads = [
+  null, [], true, 7, 'bad', {},
+  ...[undefined, null, 'false', 0].map((is_available) => ({ ...validPayload, is_available })),
+  ...[undefined, null, {}, 'bad'].map((balance_infos) => ({ ...validPayload, balance_infos })),
+  ...[null, [], 'bad', {}].map((wallet) => ({ ...validPayload, balance_infos: [wallet] })),
+  ...['currency', 'total_balance', 'granted_balance', 'topped_up_balance'].flatMap((field) =>
+    [undefined, null, {}, [], true, 2, '', ' '].map((value) =>
+      ({ ...validPayload, balance_infos: [{ ...validWallet, [field]: value }] }))),
+  { ...validPayload, balance_infos: [validWallet, null] },
+]
+for (const payload of malformedPayloads) {
+  providerReply = () => ({ status: 200, text: JSON.stringify(payload) })
+  result = await call(route.handler)
+  assert.equal(result.status, 502, JSON.stringify(payload))
+  assert.equal(result.body.ok, false)
+  assert.equal(result.body.error.code, 'malformed')
+  assert.equal('wallets' in result.body, false)
+}
+// Preserve strings exactly; validation does not impose a decimal grammar.
+for (const payload of [validPayload, { is_available: true, balance_infos: [], extra: 'ignored' },
+  { ...validPayload, balance_infos: [{ ...validWallet, total_balance: '1e-3', extra: 'ignored' }] }]) {
+  providerReply = () => ({ status: 200, text: JSON.stringify(payload) })
+  result = await call(route.handler)
+  assert.equal(result.status, 200)
+  assert.equal(result.body.ok, true)
+  assert.equal(result.body.isAvailable, payload.is_available)
+  assert.deepEqual(result.body.wallets, payload.balance_infos.map((info) => ({
+    currency: info.currency, totalBalance: info.total_balance,
+    grantedBalance: info.granted_balance, toppedUpBalance: info.topped_up_balance,
+  })))
+}
+
 // --- a provider that cannot be reached is surfaced, never hung --------------
 providerReply = () => {
   throw new Error('getaddrinfo ENOTFOUND')

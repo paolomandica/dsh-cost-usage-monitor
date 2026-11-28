@@ -84,9 +84,23 @@ async function resolveApiKey(ctx) {
 	return typeof fromEnvironment === 'string' && fromEnvironment !== '' ? fromEnvironment : void 0
 }
 
+/** Validate required provider fields without coercing malformed values. */
+function isBalancePayload(payload) {
+	const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+	const nonemptyString = (value) => typeof value === 'string' && value.trim() !== ''
+	return record(payload)
+		&& typeof payload.is_available === 'boolean'
+		&& Array.isArray(payload.balance_infos)
+		&& payload.balance_infos.every((info) => record(info)
+			&& nonemptyString(info.currency)
+			&& nonemptyString(info.total_balance)
+			&& nonemptyString(info.granted_balance)
+			&& nonemptyString(info.topped_up_balance))
+}
+
 /**
- * Shape one provider payload into the browser half's contract.
- * @param payload - parsed `GET /user/balance` body.
+ * Shape one validated provider payload into the browser half's contract.
+ * @param payload - validated `GET /user/balance` body.
  * @param fetchedAt - epoch milliseconds the response arrived.
  * @returns the success body.
  */
@@ -131,6 +145,9 @@ async function fetchBalance(apiKey) {
 			payload = JSON.parse(text)
 		} catch (_error) {
 			return { status: 502, body: { ok: false, error: { code: 'malformed', message: 'The balance response was not JSON.' } } }
+		}
+		if (!isBalancePayload(payload)) {
+			return { status: 502, body: { ok: false, error: { code: 'malformed', message: 'The balance response had an invalid schema.' } } }
 		}
 		return { status: 200, body: shapeBalance(payload, Date.now()) }
 	} catch (error) {
