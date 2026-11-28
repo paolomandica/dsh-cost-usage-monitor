@@ -406,17 +406,55 @@ serialize(quiet)
 flushAll()
 assert.equal(serialize(renderFunction(registration.component, { ...props, useProjection: () => undefined })), '', 'an empty session renders nothing')
 
-// --- the editor's save and reset wiring round-trip -------------------------
+// --- exercise real input and button handlers, not the Panel callbacks --------
 tree = renderFunction(registration.component, props)
 const editor = find(tree, (node) => typeof node.props?.onSave === 'function')
 assert.ok(editor, 'the panel must expose save and reset handlers')
-editor.props.onSave({ input: 1, cacheRead: 0, cacheWrite: 0, output: 2, peakMultiplier: 3 })
-assert.deepEqual(stores.prices.getSnapshot().models['deepseek-flash'], { input: 1, cacheRead: 0, cacheWrite: 0, output: 2 }, 'saving writes only the price row')
-assert.equal(stores.prices.getSnapshot().peakMultiplier, 3, 'saving carries the peak multiplier')
-assert.ok(storage.get('dsh-cost-usage-monitor/prices/v1').includes('"input":1'), 'price overrides persist to localStorage')
-editor.props.onReset()
-assert.equal(stores.prices.getSnapshot().models['deepseek-flash'].input, 0.15, 'reset restores the shipped default')
-assert.equal(stores.prices.getSnapshot().peakMultiplier, 2, 'reset restores the peak multiplier')
+function panelTree() { return renderFunction(editor.type, editor.props) }
+function change(label, value) {
+  const field = find(panelTree(), (node) => node.props?.label === label)
+  const input = find(field, (node) => node.type === 'input')
+  input.props.onChange({ target: { value } })
+}
+function click(label) {
+  const button = find(panelTree(), (node) => node.type === 'button' && node.children.includes(label))
+  button.props.onClick()
+}
+const before = stores.prices.getSnapshot()
+const persistedBefore = storage.get('dsh-cost-usage-monitor/prices/v1')
+for (const label of ['money.input', 'money.cacheRead', 'money.cacheWrite', 'money.output', 'row.peakMultiplier']) {
+  const field = find(panelTree(), (node) => node.props?.label === label)
+  const original = field.props.value
+  const invalid = ['', '   ', 'abc', 'NaN', 'Infinity', '1e999', '-1']
+  if (label === 'row.peakMultiplier') invalid.push('0')
+  for (const value of invalid) {
+    change(label, value)
+    click('prices.save')
+    assert.strictEqual(stores.prices.getSnapshot(), before, label + ' must not save ' + value)
+    assert.equal(storage.get('dsh-cost-usage-monitor/prices/v1'), persistedBefore)
+    const alert = find(panelTree(), (node) => node.props?.role === 'alert')
+    assert.ok(alert, 'invalid draft shows accessible feedback')
+    assert.ok(serialize(alert).includes(label === 'row.peakMultiplier' ? 'prices.invalidFactor' : 'prices.invalidRate'))
+    assert.equal(find(panelTree(), (node) => node.props?.label === label).props.value, value, 'invalid draft stays editable')
+    assert.ok(!serialize(panelTree()).includes('prices.saved'))
+  }
+  change(label, original)
+  assert.equal(find(panelTree(), (node) => node.props?.role === 'alert'), undefined, 'editing clears old feedback')
+}
+for (const label of ['money.input', 'money.cacheRead', 'money.cacheWrite', 'money.output']) change(label, '0')
+change('row.peakMultiplier', '1.5')
+click('prices.save')
+assert.deepEqual(stores.prices.getSnapshot().models['deepseek-flash'], { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }, 'explicit zero rates survive save')
+assert.equal(stores.prices.getSnapshot().peakMultiplier, 1.5)
+assert.equal(JSON.parse(storage.get('dsh-cost-usage-monitor/prices/v1')).models['deepseek-flash'].input, 0)
+assert.ok(serialize(panelTree()).includes('prices.saved'))
+change('money.input', '')
+assert.ok(!serialize(panelTree()).includes('prices.saved'), 'editing clears saved confirmation')
+click('prices.save')
+click('prices.reset')
+assert.equal(find(panelTree(), (node) => node.props?.role === 'alert'), undefined, 'reset clears validation feedback')
+assert.equal(stores.prices.getSnapshot().models['deepseek-flash'].input, 0.15)
+assert.equal(stores.prices.getSnapshot().peakMultiplier, 2)
 
 // --- a non-positive multiplier falls back to the default -------------------
 stores.prices.setPeakMultiplier(0)

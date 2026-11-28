@@ -63,6 +63,8 @@ window.__ModuleLoader__.load({
 			"row.peakMultiplier": "Peak \u00d7",
 			"prices.save": "Save prices",
 			"prices.saved": "Prices saved",
+			"prices.invalidRate": "Enter a finite number of 0 or greater for every token rate.",
+			"prices.invalidFactor": "Enter a finite peak multiplier greater than 0.",
 			"prices.reset": "Reset to defaults",
 			"prices.note": "Defaults are DeepSeek's published off-peak list prices; adjust them to your plan.",
 			"prices.peakNote": "Peak is 01:00\u201304:00 and 06:00\u201310:00 UTC on weekdays; off-peak is half.",
@@ -103,6 +105,8 @@ window.__ModuleLoader__.load({
 			"row.peakMultiplier": "高峰倍率",
 			"prices.save": "保存价格",
 			"prices.saved": "价格已保存",
+			"prices.invalidRate": "请输入大于或等于 0 的有限 Token 价格。",
+			"prices.invalidFactor": "请输入大于 0 的有限高峰倍率。",
 			"prices.reset": "恢复默认",
 			"prices.note": "默认值为 DeepSeek 公布的低谷时段价格，请按实际套餐调整。",
 			"prices.peakNote": "高峰时段为工作日 UTC 01:00–04:00 与 06:00–10:00，价格为低谷的两倍。",
@@ -584,24 +588,24 @@ window.__ModuleLoader__.load({
 			});
 			const [draft, setDraft] = React.useState(draftFrom);
 			const [saved, setSaved] = React.useState(false);
+			const [validationError, setValidationError] = React.useState(null);
 			const modelKey = model ?? "";
 			// A new model starts a fresh edit, so drop the confirmation too.
 			React.useEffect(() => {
 				setDraft(draftFrom());
 				setSaved(false);
+				setValidationError(null);
 			}, [modelKey]);
 			// Save and reset replace the stored row underneath the draft; mirror
 			// it without clearing the confirmation the save just raised.
 			React.useEffect(() => {
 				setDraft(draftFrom());
 			}, [price, prices.peakMultiplier]);
-			const parsed = (key) => {
-				const value = Number(draft[key]);
-				return Number.isFinite(value) && value >= 0 ? value : 0;
-			};
-			const parsedFactor = () => {
-				const value = Number(draft.peakMultiplier);
-				return Number.isFinite(value) && value > 0 ? value : 1;
+			const parsed = (key) => draft[key].trim() === "" ? NaN : Number(draft[key]);
+			const changeDraft = (key, value) => {
+				setDraft({ ...draft, [key]: value });
+				setSaved(false);
+				setValidationError(null);
 			};
 			const walletRows = [];
 			for (let index = 0; index < balance.wallets.length; index += 1) {
@@ -708,33 +712,36 @@ window.__ModuleLoader__.load({
 								...PRICE_CURRENCIES.map((code) => h("option", { key: code, value: code }, code)),
 							),
 						),
-						h(PriceField, { label: t("money.input"), value: draft.input, onChange: (value) => setDraft({ ...draft, input: value }) }),
-						h(PriceField, { label: t("money.cacheRead"), value: draft.cacheRead, onChange: (value) => setDraft({ ...draft, cacheRead: value }) }),
-						h(PriceField, { label: t("money.cacheWrite"), value: draft.cacheWrite, onChange: (value) => setDraft({ ...draft, cacheWrite: value }) }),
-						h(PriceField, { label: t("money.output"), value: draft.output, onChange: (value) => setDraft({ ...draft, output: value }) }),
-						h(PriceField, { label: t("row.peakMultiplier"), value: draft.peakMultiplier, onChange: (value) => setDraft({ ...draft, peakMultiplier: value }) }),
+						h(PriceField, { label: t("money.input"), value: draft.input, onChange: (value) => changeDraft("input", value) }),
+						h(PriceField, { label: t("money.cacheRead"), value: draft.cacheRead, onChange: (value) => changeDraft("cacheRead", value) }),
+						h(PriceField, { label: t("money.cacheWrite"), value: draft.cacheWrite, onChange: (value) => changeDraft("cacheWrite", value) }),
+						h(PriceField, { label: t("money.output"), value: draft.output, onChange: (value) => changeDraft("output", value) }),
+						h(PriceField, { label: t("row.peakMultiplier"), value: draft.peakMultiplier, onChange: (value) => changeDraft("peakMultiplier", value) }),
 					),
 					h("div", { className: "dum_hint" }, tier ? t("prices.tierPeak", { factor: String(factor) }) : t("prices.tierOffPeak")),
 					h("div", { className: "dum_hint" }, t("prices.peakNote")),
 					h("div", { className: "dum_hint" }, t("prices.note")),
+					validationError ? h("div", { className: "dum_error", role: "alert" }, t(validationError)) : null,
 					h(
 						"div",
 						{ className: "dum_actions" },
 						saved ? h("span", { className: "dum_hint" }, t("prices.saved")) : null,
-						h("button", { type: "button", className: "dum_button", onClick: () => onReset() }, t("prices.reset")),
+						h("button", { type: "button", className: "dum_button", onClick: () => { setSaved(false); setValidationError(null); onReset(); } }, t("prices.reset")),
 						h(
 							"button",
 							{
 								type: "button",
 								className: "dum_button",
 								onClick: () => {
-									onSave({
-										input: parsed("input"),
-										cacheRead: parsed("cacheRead"),
-										cacheWrite: parsed("cacheWrite"),
-										output: parsed("output"),
-										peakMultiplier: parsedFactor(),
-									});
+									const row = Object.fromEntries(BUCKETS.map(({ price: key }) => [key, parsed(key)]));
+									const peakMultiplier = parsed("peakMultiplier");
+									const error = Object.values(row).some((value) => !Number.isFinite(value) || value < 0)
+										? "prices.invalidRate"
+										: !Number.isFinite(peakMultiplier) || peakMultiplier <= 0 ? "prices.invalidFactor" : null;
+									setValidationError(error);
+									setSaved(false);
+									if (error) return;
+									onSave({ ...row, peakMultiplier });
 									setSaved(true);
 								},
 							},
