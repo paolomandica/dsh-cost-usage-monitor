@@ -422,4 +422,38 @@ assert.equal(stores.prices.getSnapshot().peakMultiplier, 2, 'reset restores the 
 stores.prices.setPeakMultiplier(0)
 assert.equal(stores.prices.getSnapshot().peakMultiplier, 2)
 
+// A pending route hasn't served these tokens. The same model ID can cost
+// different amounts on different providers, even during a DeepSeek peak.
+frozenAt = new RealDate('2026-03-11T02:00:00Z').getTime()
+const custom = (provider) => renderFunction(registration.component, {
+  ...props,
+  useProjection: key => key === 'modelSelection'
+    ? { lastUsed: { provider, model: 'deepseek-flash' }, next: { provider: 'deepseek-account', model: 'deepseek-v4-pro' } }
+    : props.useProjection(key),
+})
+const panel = tree => find(tree, node => typeof node.props?.onSave === 'function')
+const fresh = serialize(custom('gateway-a'))
+assert.ok(fresh.includes('prices.unpriced') && fresh.includes('3.1M'), 'unknown route retains tokens without inventing a cost')
+assert.ok(!fresh.includes('row.peakMultiplier') && !fresh.includes('prices.tierPeak'))
+assert.ok(fresh.includes('gateway-a') && !fresh.includes('deepseek-v4-pro'))
+flushAll()
+const blankSave = find(custom('gateway-a'), node => node.type === 'button' && node.children.includes('prices.save'))
+assert.equal(blankSave.props.disabled, true, 'blank rates must not silently turn into free usage')
+const rates = { input: 1, cacheRead: 0.1, cacheWrite: 0, output: 2, peakMultiplier: 9 }
+panel(custom('gateway-a')).props.onSave(rates)
+assert.ok(serialize(custom('gateway-a')).includes('$1.40'))
+assert.ok(serialize(custom('gateway-b')).includes('prices.unpriced'))
+panel(custom('gateway-b')).props.onSave({ ...rates, input: 0 })
+assert.ok(serialize(custom('gateway-b')).includes('$0.400'))
+assert.ok(serialize(renderFunction(registration.component, props)).includes('$0.432'))
+panel(custom('gateway-a')).props.onReset()
+assert.ok(serialize(custom('gateway-a')).includes('prices.unpriced'))
+assert.ok(serialize(custom('gateway-b')).includes('$0.400'))
+assert.equal(stores.prices.getSnapshot().peakMultiplier, 2)
+
+const savedRows = JSON.parse(storage.get('dsh-cost-usage-monitor/prices/v1')).routes
+assert.deepEqual(Object.values(savedRows), [{ input: 0, cacheRead: 0.1, cacheWrite: 0, output: 2 }])
+assert.ok(serialize(custom('deepseek-official')).includes('$0.432'))
+assert.ok(serialize(custom('gateway-b')).includes('balance.deepseek'))
+assert.ok(!serialize(custom('gateway-c')).includes('$0.432'))
 console.log('ok — dock entry, panel, wallet, and price table all behave')

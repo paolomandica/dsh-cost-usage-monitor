@@ -34,12 +34,15 @@ window.__ModuleLoader__.load({
 		const en = {
 			"pill.title": "Usage & balance",
 			"pill.open": "Show session usage and account balance",
-			"pill.cost": "Session cost {amount}",
+			"pill.cost": "Estimated at current rates {amount}",
 			"pill.balance": "Balance {amount}",
 			"pill.unavailable": "Usage and balance",
 			"panel.title": "Usage & balance",
 			"panel.close": "Close",
-			"section.cost": "Session cost",
+			"section.cost": "Usage at current rates",
+			"prices.unpriced": "Unpriced",
+			"prices.custom": "Enter rates for this provider and model. Leave no field blank. Use zero for a free bucket.",
+			"balance.deepseek": "DeepSeek balance",
 			"section.balance": "Account balance",
 			"section.prices": "Price per 1M tokens",
 			"row.input": "Input (uncached)",
@@ -68,18 +71,21 @@ window.__ModuleLoader__.load({
 			"prices.peakNote": "Peak is 01:00\u201304:00 and 06:00\u201310:00 UTC on weekdays; off-peak is half.",
 			"prices.tierPeak": "Peak rates apply now (\u00d7{factor}).",
 			"prices.tierOffPeak": "Off-peak rates apply now.",
-			"panel.footnote": "Cost is estimated from provider-reported token usage and the price table above. The provider's own billing statement is authoritative.",
+			"panel.footnote": "All session tokens use the current rates of the last used route. Mixed sessions may differ from your bill.",
 			"model.unknown": "unknown",
 		};
 		const zh = {
 			"pill.title": "用量与余额",
 			"pill.open": "查看会话用量与账户余额",
-			"pill.cost": "会话费用 {amount}",
+			"pill.cost": "按当前费率估算 {amount}",
 			"pill.balance": "余额 {amount}",
 			"pill.unavailable": "用量与余额",
 			"panel.title": "用量与余额",
 			"panel.close": "关闭",
-			"section.cost": "会话费用",
+			"section.cost": "按当前费率估算",
+			"prices.unpriced": "未定价",
+			"prices.custom": "请填写此供应商和模型的价格。请填全每项，免费项填 0。",
+			"balance.deepseek": "DeepSeek 余额",
 			"section.balance": "账户余额",
 			"section.prices": "每百万 Token 价格",
 			"row.input": "输入（未命中缓存）",
@@ -108,7 +114,7 @@ window.__ModuleLoader__.load({
 			"prices.peakNote": "高峰时段为工作日 UTC 01:00–04:00 与 06:00–10:00，价格为低谷的两倍。",
 			"prices.tierPeak": "当前为高峰时段（×{factor}）。",
 			"prices.tierOffPeak": "当前为低谷时段。",
-			"panel.footnote": "费用由提供商上报的 Token 用量与上表价格估算，实际计费以提供商账单为准。",
+			"panel.footnote": "整个会话的用量按最近使用的线路和当前费率估算。切换线路或费率后可能与实际账单不同。",
 			"model.unknown": "未知",
 		};
 		//#endregion
@@ -253,6 +259,9 @@ window.__ModuleLoader__.load({
 			}
 			return out;
 		}
+		function completeRates(row) {
+			return BUCKETS.every(({ price }) => Number.isFinite(row?.[price]) && row[price] >= 0);
+		}
 		/**
 		 * Read the persisted table, tolerating absent, malformed, or older payloads.
 		 * @returns a complete price table.
@@ -276,6 +285,7 @@ window.__ModuleLoader__.load({
 				currency: typeof raw?.currency === "string" && raw.currency !== "" ? raw.currency : DEFAULT_PRICES.currency,
 				peakMultiplier: Number.isFinite(Number(raw?.peakMultiplier)) && Number(raw.peakMultiplier) > 0 ? Number(raw.peakMultiplier) : DEFAULT_PRICES.peakMultiplier,
 				fallback: normalizePrice(raw?.fallback, DEFAULT_PRICES.fallback),
+				routes: Object.fromEntries(Object.entries(raw?.routes ?? {}).filter(([, row]) => completeRates(row))),
 				models,
 			};
 		}
@@ -308,6 +318,13 @@ window.__ModuleLoader__.load({
 				setPeakMultiplier: (value) => {
 					const factor = Number(value);
 					publish({ ...state, peakMultiplier: Number.isFinite(factor) && factor > 0 ? factor : DEFAULT_PRICES.peakMultiplier });
+				},
+				setRoutePrice: (key, row) => {
+					const routes = { ...state.routes };
+					if (row === void 0) delete routes[key];
+					else if (completeRates(row)) routes[key] = row;
+					else return;
+					publish({ ...state, routes });
 				},
 				setModelPrice: (model, price) => {
 					publish({ ...state, models: { ...state.models, [model]: normalizePrice(price, state.fallback) } });
@@ -574,17 +591,17 @@ window.__ModuleLoader__.load({
 		 * @param props - projection reads, stores, locale, and dismissal.
 		 * @returns the panel element.
 		 */
-		function Panel({ usage, model, provider, prices, price, costs, tier, factor, balance, style, panelRef, t, onClose, onRefresh, onSave, onReset, onCurrency }) {
+		function Panel({ usage, model, provider, custom, prices, price, costs, tier, factor, balance, style, panelRef, t, onClose, onRefresh, onSave, onReset, onCurrency }) {
 			const draftFrom = () => ({
-				input: String(price.input),
-				cacheRead: String(price.cacheRead),
-				cacheWrite: String(price.cacheWrite),
-				output: String(price.output),
+				input: String(price?.input ?? ""),
+				cacheRead: String(price?.cacheRead ?? ""),
+				cacheWrite: String(price?.cacheWrite ?? ""),
+				output: String(price?.output ?? ""),
 				peakMultiplier: String(prices.peakMultiplier),
 			});
 			const [draft, setDraft] = React.useState(draftFrom);
 			const [saved, setSaved] = React.useState(false);
-			const modelKey = model ?? "";
+			const modelKey = JSON.stringify([provider, model]);
 			// A new model starts a fresh edit, so drop the confirmation too.
 			React.useEffect(() => {
 				setDraft(draftFrom());
@@ -599,6 +616,10 @@ window.__ModuleLoader__.load({
 				const value = Number(draft[key]);
 				return Number.isFinite(value) && value >= 0 ? value : 0;
 			};
+			const incomplete = custom && BUCKETS.some(({ price }) => {
+				const value = draft[price];
+				return value.trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0;
+			});
 			const parsedFactor = () => {
 				const value = Number(draft.peakMultiplier);
 				return Number.isFinite(value) && value > 0 ? value : 1;
@@ -607,7 +628,7 @@ window.__ModuleLoader__.load({
 			for (let index = 0; index < balance.wallets.length; index += 1) {
 				const wallet = balance.wallets[index];
 				walletRows.push(
-					h("div", { className: "dum_wallet", key: "w" + index }, h("span", null, t("section.balance")), h("span", null, formatWallet(wallet?.balance, wallet?.currency))),
+					h("div", { className: "dum_wallet", key: "w" + index }, h("span", null, t(custom ? "balance.deepseek" : "section.balance")), h("span", null, formatWallet(wallet?.balance, wallet?.currency))),
 				);
 			}
 			for (let index = 0; index < balance.bonusWallets.length; index += 1) {
@@ -647,17 +668,18 @@ window.__ModuleLoader__.load({
 				balanceBody = h("div", { className: "dum_hint" }, t("balance.loading"));
 			}
 			const totalTokens = usage === void 0 ? 0 : BUCKETS.reduce((sum, bucket) => sum + (Number(usage[bucket.usage]) || 0), 0);
+			const amount = (key) => costs ? formatCost(costs[key], prices.currency) : t("prices.unpriced");
 			const costRows = [];
 			for (const bucket of BUCKETS) {
 				const tokens = usage === void 0 ? 0 : Number(usage[bucket.usage]) || 0;
 				costRows.push(
 					h("dt", { key: bucket.price + "t" }, t("row." + rowKeyFor(bucket.price))),
-					h("dd", { key: bucket.price + "v" }, formatTokens(tokens) + "  \u00b7  " + formatCost(costs[bucket.price], prices.currency)),
+					h("dd", { key: bucket.price + "v" }, formatTokens(tokens) + "  \u00b7  " + amount(bucket.price)),
 				);
 			}
 			costRows.push(
 				h("dt", { className: "dum_strong", key: "total-t" }, t("row.total")),
-				h("dd", { className: "dum_strong", key: "total-v" }, formatTokens(totalTokens) + "  \u00b7  " + formatCost(costs.total, prices.currency)),
+				h("dd", { className: "dum_strong", key: "total-v" }, formatTokens(totalTokens) + "  \u00b7  " + amount("total")),
 			);
 			return h(
 				"div",
@@ -686,7 +708,7 @@ window.__ModuleLoader__.load({
 					h(
 						"div",
 						{ className: "dum_sectionTitle" },
-						t("section.balance"),
+						t(custom ? "balance.deepseek" : "section.balance"),
 						h("button", { type: "button", className: "dum_iconButton", onClick: onRefresh, "aria-label": t("balance.refresh") }, "\u21bb"),
 					),
 					balanceBody,
@@ -712,11 +734,11 @@ window.__ModuleLoader__.load({
 						h(PriceField, { label: t("money.cacheRead"), value: draft.cacheRead, onChange: (value) => setDraft({ ...draft, cacheRead: value }) }),
 						h(PriceField, { label: t("money.cacheWrite"), value: draft.cacheWrite, onChange: (value) => setDraft({ ...draft, cacheWrite: value }) }),
 						h(PriceField, { label: t("money.output"), value: draft.output, onChange: (value) => setDraft({ ...draft, output: value }) }),
-						h(PriceField, { label: t("row.peakMultiplier"), value: draft.peakMultiplier, onChange: (value) => setDraft({ ...draft, peakMultiplier: value }) }),
+						custom ? null : h(PriceField, { label: t("row.peakMultiplier"), value: draft.peakMultiplier, onChange: (value) => setDraft({ ...draft, peakMultiplier: value }) }),
 					),
-					h("div", { className: "dum_hint" }, tier ? t("prices.tierPeak", { factor: String(factor) }) : t("prices.tierOffPeak")),
-					h("div", { className: "dum_hint" }, t("prices.peakNote")),
-					h("div", { className: "dum_hint" }, t("prices.note")),
+					custom ? null : h("div", { className: "dum_hint" }, tier ? t("prices.tierPeak", { factor: String(factor) }) : t("prices.tierOffPeak")),
+					custom ? null : h("div", { className: "dum_hint" }, t("prices.peakNote")),
+					h("div", { className: "dum_hint" }, t(custom ? "prices.custom" : "prices.note")),
 					h(
 						"div",
 						{ className: "dum_actions" },
@@ -727,7 +749,9 @@ window.__ModuleLoader__.load({
 							{
 								type: "button",
 								className: "dum_button",
+								disabled: incomplete,
 								onClick: () => {
+									if (incomplete) return;
 									onSave({
 										input: parsed("input"),
 										cacheRead: parsed("cacheRead"),
@@ -773,13 +797,13 @@ window.__ModuleLoader__.load({
 			const [pos, setPos] = React.useState(null);
 			const triggerRef = React.useRef(null);
 			const panelRef = React.useRef(null);
-			const model = selection?.next?.model ?? selection?.lastUsed?.model;
-			const provider = (selection?.next ?? selection?.lastUsed)?.provider;
-			const price = priceFor(prices, model);
-			// One render makes one tariff decision, so the pill and the panel agree.
-			const tier = isPeak(Date.now());
+			const { provider, model } = selection?.lastUsed ?? selection?.next ?? {};
+			const custom = !!provider && !["deepseek-account", "deepseek-official", "deepseek"].includes(provider);
+			const routeKey = JSON.stringify([provider, model]);
+			const price = custom ? prices.routes[routeKey] : priceFor(prices, model);
+			const tier = !custom && isPeak(Date.now());
 			const factor = tier ? prices.peakMultiplier : 1;
-			const costs = costOf(usage, price, factor);
+			const costs = price ? costOf(usage, price, factor) : null;
 			const hasUsage = usage !== void 0 && BUCKETS.some((bucket) => (Number(usage[bucket.usage]) || 0) > 0);
 			const wallet = balance.status === "ready" ? balance.wallets[0] : void 0;
 			// Place the panel above the pill, clamped to the viewport; flip below
@@ -823,9 +847,9 @@ window.__ModuleLoader__.load({
 			// Stay out of the dock until there is something to report: measured
 			// usage, or a wallet the account service actually returned.
 			if (!hasUsage && balance.status !== "ready") return null;
-			const label = hasUsage ? formatCost(costs.total, prices.currency) : null;
-			const walletText = wallet === void 0 ? null : formatWallet(wallet.balance, wallet.currency);
-			const title = [hasUsage ? t("pill.cost", { amount: formatCost(costs.total, prices.currency) }) : null, walletText === null ? null : t("pill.balance", { amount: walletText })].filter((part) => part !== null).join(" \u00b7 ") || t("pill.unavailable");
+			const label = !hasUsage ? null : costs ? formatCost(costs.total, prices.currency) : t("prices.unpriced");
+			const walletText = wallet === void 0 ? null : (custom ? "DeepSeek " : "") + formatWallet(wallet.balance, wallet.currency);
+			const title = [hasUsage && costs ? t("pill.cost", { amount: label }) : label, walletText === null ? null : t("pill.balance", { amount: walletText })].filter((part) => part !== null).join(" \u00b7 ") || t("pill.unavailable");
 			return h(
 				"span",
 				{ className: "dum_root" },
@@ -851,6 +875,7 @@ window.__ModuleLoader__.load({
 								usage,
 								model,
 								provider,
+								custom,
 								prices,
 								price,
 								costs,
@@ -866,10 +891,12 @@ window.__ModuleLoader__.load({
 								},
 								onSave: (next) => {
 									const { peakMultiplier, ...row } = next;
+									if (custom) return stores.prices.setRoutePrice(routeKey, row);
 									stores.prices.setModelPrice(model ?? FALLBACK_MODEL_KEY, row);
 									stores.prices.setPeakMultiplier(peakMultiplier);
 								},
 								onReset: () => {
+									if (custom) return stores.prices.setRoutePrice(routeKey);
 									stores.prices.resetModel(model ?? FALLBACK_MODEL_KEY);
 									stores.prices.setPeakMultiplier(DEFAULT_PRICES.peakMultiplier);
 								},

@@ -14,7 +14,7 @@ composer dock, next to the built-in stats pills.
 | Figure | Source |
 | --- | --- |
 | Billed tokens | the `tokenUsage` session projection (`@deepseek-ai/dsh-token-meter`) — provider-reported `uncachedInputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `outputTokens` |
-| Priced route | the `modelSelection` session projection (`@deepseek-ai/dsh-api-session-controller`) — `next` falls back to `lastUsed` |
+| Priced route | the `modelSelection` session projection (`@deepseek-ai/dsh-api-session-controller`) — `lastUsed` falls back to `next` before the first request |
 | Balance | this plugin's Host half: it resolves the `DEEPSEEK_API_KEY` credential and serves `GET /usage-monitor/balance` from the documented [`GET /user/balance`](https://api-docs.deepseek.com/api/get-user-balance) endpoint, which the browser half then reads |
 | Price per 1M tokens | this plugin — editable, persisted in `localStorage` |
 
@@ -44,7 +44,7 @@ Defaults are DeepSeek's published **off-peak** list prices (USD per 1M tokens):
 | --- | --- | --- | --- | --- |
 | `deepseek-flash` (DeepSeek-V4.1-Flash), `deepseek-v4-flash`, `deepseek-chat` | 0.15 | 0.003 | 0.15 | 0.6 |
 | `deepseek-v4-pro`, `deepseek-reasoner` | 0.66 | 0.022 | 0.66 | 1.98 |
-| any other model (fallback row) | 0.15 | 0.003 | 0.15 | 0.6 |
+| other DeepSeek models (fallback row) | 0.15 | 0.003 | 0.15 | 0.6 |
 
 DeepSeek bills a **peak** tariff of twice the off-peak rate during 01:00–04:00 and
 06:00–10:00 UTC, Monday to Friday. The plugin applies that factor itself — the **Peak ×**
@@ -53,9 +53,20 @@ holidays are off-peak upstream but are not modelled here, so a holiday weekday i
 at peak. `cacheWrite` has no separately published charge and mirrors the cache-miss rate.
 
 Edit the fields for the session's current model and press **Save prices**; **Reset to
-defaults** drops the override. A session whose route is not in the table is priced by the
-fallback row, which the editor edits when no model is known yet. Overrides persist in
+defaults** drops the override. The fallback row applies to DeepSeek and is editable before
+a model is selected. Overrides persist in
 `localStorage` under `dsh-cost-usage-monitor/prices/v1`.
+
+For a custom provider, the dock shows **Unpriced** alongside the token breakdown
+until you save all four rates. Use zero for free buckets. Each provider ID and model ID
+pair has its own row. Use separate provider IDs for endpoints with different prices.
+Reset removes only that pair. Currency is shared across the table. The DeepSeek peak
+multiplier never applies to custom rates, and the wallet still belongs to DeepSeek.
+
+The projection supplies session totals. Changing the next model does not reprice
+completed usage until that route is used. The estimate applies the last used route’s
+current rates to **all** tokens, so a mixed-model or mixed-tariff session can differ
+from the bill.
 
 Prices do change. [`AGENTS.md`](https://github.com/paolomandica/dsh-cost-usage-monitor/blob/main/AGENTS.md) records where to read the current ones and the
 exact steps for refreshing this table, the README table above, and the test expectations.
